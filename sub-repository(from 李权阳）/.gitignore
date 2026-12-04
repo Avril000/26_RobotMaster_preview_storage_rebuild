@@ -1,0 +1,10 @@
+# Keil generated build directories (keep project/startup/RTE sources)
+/PWM and duoji(test12.1)/MDK-ARM/PWM and duoji(test12.1)/
+/chassis_motor/MDK-ARM/chassis_motor/
+*.crf
+*.d
+*.dep
+*.lnp
+# Bundled precompiled DSP libraries are unused by these two projects
+/PWM and duoji(test12.1)/Drivers/CMSIS/Lib/
+/chassis_motor/Drivers/CMSIS/Lib/
