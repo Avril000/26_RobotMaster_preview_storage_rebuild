@@ -68,9 +68,9 @@
 远端仓库是协作通道，不是唯一副本。请每位队员在本地保留一份可用的 clone，重要资料另做一份独立备份（网盘 / 移动硬盘 / 另一台机器）。
 
 ```powershell
-# 首次克隆
-git clone https://github.com/Avril000/26_RobotMaster_preview_storage_rebuild.git
+# 首次克隆age_rebuild.git
 
+git clone https://github.com/Avril000/26_RobotMaster_preview_stor
 # 日常同步（在仓库目录内）
 git pull
 ```
@@ -78,6 +78,8 @@ git pull
 > 💡 备份时注意：clone 会带上**完整 Git 历史**。
 > 如果曾经误传过敏感文件，光删当前文件没用，历史里还在（见 4.4）。
 
+### 3.6 文件存放建议
+所有的 md 文件、文档文件这类的叙述都要放在我们的 docs 文件夹里面
 ---
 
 ## 4. 上传前自检：什么不可以上传 ⭐
