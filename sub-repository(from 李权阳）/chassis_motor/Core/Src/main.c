@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -31,10 +31,23 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define RC_CENTER_US 1527   // ??????,??�s,?????
-#define RC_DEAD_US   20     // ??�20�s?????,????
-#define PWM_TICKS    400U   // TIM3?ARR+1,???CubeMX??
-#define MAX_DUTY     100U    // ????????,????30,??0~100
+#define RC_CENTER_US 1527   //中位脉宽//
+#define RC_DEAD_US   20     //死区//
+#define PWM_TICKS    20000U /* TIM3 计数 1MHz 时的 20ms 周期（50Hz） */
+#define MAX_DUTY     100U    //最大占空比//
+
+/* ---- 舵机 / TIM4(PB6) 接收机 CH1 相关参数 ---- */
+#define RC_TIMEOUT_MS      100U   /* 超过 100ms 没收到新脉宽视为信号丢失 */
+#define RC_IN_MIN_US       1000U  /* FS 接收机 CH1 最小脉宽 */
+#define RC_IN_MAX_US       2000U  /* FS 接收机 CH1 最大脉宽 */
+#define RC_IN_SPAN_US      (RC_IN_MAX_US - RC_IN_MIN_US)
+#define SERVO_ANGLE_MIN    0U
+#define SERVO_ANGLE_MAX    180U
+#define SERVO_CENTER_ANGLE 90U
+#define SERVO_MIN_US       500U   /* 舵机 0 度对应 500us */
+#define SERVO_MAX_US       2500U  /* 舵机 180 度对应 2500us */
+#define SERVO_CENTER_US    1500U  /* 舵机 90 度对应 1500us（1us = 1 tick） */
+#define UART_REPORT_MS     50U    /* 串口发送周期 */
 
 /* USER CODE END PD */
 
@@ -46,11 +59,20 @@
 /* Private variables ---------------------------------------------------------*/
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
+TIM_HandleTypeDef htim4;
 
 /* USER CODE BEGIN PV */
-volatile uint32_t rc_pulse_us = RC_CENTER_US; // ??????
-volatile uint32_t rc_last_ms = 0;            // ?????????
-volatile uint8_t rc_valid = 0;              // ????????????
+UART_HandleTypeDef huart1;
+
+/* TIM2(PA0)：原有底盘遥控通道 */
+volatile uint32_t rc_pulse_us = RC_CENTER_US;//接收到的脉宽//
+volatile uint32_t rc_last_ms = 0;           
+volatile uint8_t rc_valid = 0;            
+
+/* TIM4(PB6)：新增 FS 遥控器 CH1，用于控制舵机 */
+volatile uint32_t rc4_pulse_us = SERVO_CENTER_US;
+volatile uint32_t rc4_last_ms = 0;
+volatile uint8_t rc4_valid = 0;
 
 /* USER CODE END PV */
 
@@ -59,64 +81,98 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
+static void MX_TIM4_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim) // HAL????
+/* 捕获回调：TIM2(PA0) 原有底盘通道，TIM4(PB6) 新增舵机通道 */
+void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)//捕获回调函数//
 {
-    uint32_t pulse;                                    // ???????
-    uint32_t period;                                   // ??????
+    uint32_t pulse;            //脉宽//                        
+    uint32_t period;          //周期//                       
 
-    if (htim->Instance != TIM2 ||                      // ???TIM2
-        htim->Channel != HAL_TIM_ACTIVE_CHANNEL_2)     // ???CH2???
-        return;                                       // ??????
-
-    pulse = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_2);  // CCR2???,??�s
-    period = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1); // CCR1???,??�s
-    rc_valid = (pulse >= 900U && pulse <= 2100U &&      // ????????
-                period >= 15000U && period <= 25000U); // ?????20ms
-
-    if (rc_valid)                                     // ????????
+    if (htim->Instance == TIM2 &&
+        htim->Channel == HAL_TIM_ACTIVE_CHANNEL_2)
     {
-        rc_pulse_us = pulse;                          // ??????
-        rc_last_ms = HAL_GetTick();                   // ??????
+        pulse = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_2);  //CCR2为脉宽//
+        period = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1); //CCR1为周期//
+        rc_valid = (pulse >= 900U && pulse <= 2100U &&
+                    period >= 15000U && period <= 25000U);
+
+        if (rc_valid)
+        {
+            rc_pulse_us = pulse;
+            rc_last_ms = HAL_GetTick();
+        }
+    }
+    else if (htim->Instance == TIM4 &&
+             htim->Channel == HAL_TIM_ACTIVE_CHANNEL_2)
+    {
+        pulse = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_2);  //CCR2为高电平脉宽//
+        period = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1); //CCR1为PWM周期//
+        rc4_valid = (pulse >= 900U && pulse <= 2100U &&
+                     period >= 15000U && period <= 25000U);
+
+        if (rc4_valid)
+        {
+            rc4_pulse_us = pulse;
+            rc4_last_ms = HAL_GetTick();
+        }
     }
 }
-static void Motor_Set(int32_t command)                 // ????,????
+
+/* USART1：PA9=TX，PA10=RX，115200 8N1（引脚复用在 HAL_UART_MspInit 中配置） */
+static void MX_USART1_UART_Init(void)
 {
-    uint32_t magnitude;                               // ??????????
-    uint32_t compare;                                 // TIM3?PWM???
+    huart1.Instance = USART1;
+    huart1.Init.BaudRate = 115200;
+    huart1.Init.WordLength = UART_WORDLENGTH_8B;
+    huart1.Init.StopBits = UART_STOPBITS_1;
+    huart1.Init.Parity = UART_PARITY_NONE;
+    huart1.Init.Mode = UART_MODE_TX_RX;
+    huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+    huart1.Init.OverSampling = UART_OVERSAMPLING_16;
 
-    if (command > 500) command = 500;                  // ????????
-    if (command < -500) command = -500;                // ????????
-    magnitude = (uint32_t)(command < 0 ? -command : command); // ?????
-
-    if (magnitude <= RC_DEAD_US)                       // ???????
+    if (HAL_UART_Init(&huart1) != HAL_OK)
     {
-        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, GPIO_PIN_RESET); // ??STBY????
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 0);       // PWM??
-        return;                                       // ???????
+        Error_Handler();
+    }
+}
+static void Motor_Set(int32_t command)     //正数前进，负数后退//           
+{
+    uint32_t magnitude;                             
+    uint32_t compare;                           
+
+    if (command > 500) command = 500;               
+    if (command < -500) command = -500;              
+    magnitude = (uint32_t)(command < 0 ? -command : command); 
+
+    if (magnitude <= RC_DEAD_US)                  
+    {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, GPIO_PIN_RESET); 
+        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 0);     
+        return;                                     
     }
 
     compare = (magnitude - RC_DEAD_US) * PWM_TICKS * MAX_DUTY
-              / ((500U - RC_DEAD_US) * 100U);          // ???????????
+              / ((500U - RC_DEAD_US) * 100U);         
 
-    if (command > 0)                                  // ??
+    if (command > 0)                              
     {
-        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET);   // ??IN1???1
-        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_RESET); // ??IN2???0
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET);   
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_RESET); 
     }
-    else                                              // ??
+    else                                             
     {
-        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET); // ??IN1???0
-        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_SET);   // ??IN2???1
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET); 
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_SET);   
     }
 
-    __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, compare); // ???????????
-    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, GPIO_PIN_SET);   // ??STBY??,????
+    __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, compare); 
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, GPIO_PIN_SET);   
 }
 
 /* USER CODE END 0 */
@@ -129,7 +185,8 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+  uint32_t servo_angle = SERVO_CENTER_ANGLE;
+  uint32_t last_uart_ms = 0U;
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -152,14 +209,24 @@ int main(void)
   MX_GPIO_Init();
   MX_TIM2_Init();
   MX_TIM3_Init();
+  MX_TIM4_Init();
   /* USER CODE BEGIN 2 */
-Motor_Set(0);                                              // ???????
-if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1) != HAL_OK)      // ????????PWM
-    Error_Handler();                                      // ?????????
-if (HAL_TIM_IC_Start(&htim2, TIM_CHANNEL_1) != HAL_OK)      // ??CH1????,?????
-    Error_Handler();                                      // ?????????
-if (HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_2) != HAL_OK)   // ??CH2???????
-    Error_Handler();                                      // ?????????
+__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, SERVO_CENTER_US); /* 舵机先回中位 90° */
+Motor_Set(0);                                            
+if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1) != HAL_OK)      
+    Error_Handler();                                      
+if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2) != HAL_OK)      /* PA7 输出舵机 PWM */
+    Error_Handler();
+if (HAL_TIM_IC_Start(&htim2, TIM_CHANNEL_1) != HAL_OK)      
+    Error_Handler();                                     
+if (HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_2) != HAL_OK)  
+    Error_Handler();                                      
+if (HAL_TIM_IC_Start(&htim4, TIM_CHANNEL_1) != HAL_OK)       /* PB6 捕获周期 */
+    Error_Handler();
+if (HAL_TIM_IC_Start_IT(&htim4, TIM_CHANNEL_2) != HAL_OK)    /* PB6 捕获高电平脉宽 */
+    Error_Handler();
+MX_USART1_UART_Init();
+last_uart_ms = HAL_GetTick();
 
   /* USER CODE END 2 */
 
@@ -170,24 +237,66 @@ if (HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_2) != HAL_OK)   // ??CH2???????
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-		uint32_t pulse;                                   // ??????
-uint32_t last_ms;                                 // ????????
-uint32_t irq_state;                               // ??????????
-uint8_t valid;                                    // ????????
-int32_t command = 0;                              // ??????
+		uint32_t pulse;                                  
+uint32_t last_ms;                               
+uint32_t irq_state;                              
+uint8_t valid;                                  
+int32_t command = 0;
+uint32_t rc4_pulse;
+uint32_t rc4_last;
+uint8_t rc4_ok;
+uint32_t now;                           
 
-irq_state = __get_PRIMASK();                      // ?????????
-__disable_irq();                                 // ??????,???????
-pulse = rc_pulse_us;                              // ????
-last_ms = rc_last_ms;                             // ??????
-valid = rc_valid;                                // ????????
-__set_PRIMASK(irq_state);                         // ????????
+irq_state = __get_PRIMASK();
+__disable_irq();                                 
+pulse = rc_pulse_us;                             
+last_ms = rc_last_ms;                          
+valid = rc_valid;
+rc4_pulse = rc4_pulse_us;
+rc4_last = rc4_last_ms;
+rc4_ok = rc4_valid;                                
+__set_PRIMASK(irq_state);                        
 
-if (valid && (uint32_t)(HAL_GetTick() - last_ms) < 100U) // ????????100ms
-    command = (int32_t)pulse - RC_CENTER_US;       // ????,????
+now = HAL_GetTick();
 
-Motor_Set(command);                              // ????????????PWM
-HAL_Delay(1);                                    // ??1ms,????????
+if (valid && (uint32_t)(now - last_ms) < 100U) 
+    command = (int32_t)pulse - RC_CENTER_US;     
+
+Motor_Set(command);                              
+/* TIM4/PB6 收到的 CH1 脉宽 -> 0~180° -> TIM3_CH2(PA7) 500~2500us */
+if (rc4_ok && (uint32_t)(now - rc4_last) < RC_TIMEOUT_MS)
+{
+    uint32_t angle;
+    uint32_t compare;
+
+    if (rc4_pulse < RC_IN_MIN_US) rc4_pulse = RC_IN_MIN_US;
+    if (rc4_pulse > RC_IN_MAX_US) rc4_pulse = RC_IN_MAX_US;
+
+    angle = ((rc4_pulse - RC_IN_MIN_US) * SERVO_ANGLE_MAX +
+             RC_IN_SPAN_US / 2U) / RC_IN_SPAN_US;
+    compare = SERVO_MIN_US +
+              (angle * (SERVO_MAX_US - SERVO_MIN_US) +
+               SERVO_ANGLE_MAX / 2U) / SERVO_ANGLE_MAX;
+
+    servo_angle = angle;
+    __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, compare);
+}
+
+/* 每 50ms 通过 USART1 发送当前舵机角度："angle=90\r\n" */
+if ((uint32_t)(now - last_uart_ms) >= UART_REPORT_MS)
+{
+    char tx_buf[24];
+    int tx_len;
+
+    last_uart_ms = now;
+    tx_len = sprintf(tx_buf, "angle=%lu\r\n", (unsigned long)servo_angle);
+    if (tx_len > 0)
+    {
+        HAL_UART_Transmit(&huart1, (uint8_t *)tx_buf, (uint16_t)tx_len, 20U);
+    }
+}
+
+HAL_Delay(1);                                 
 
   }
   /* USER CODE END 3 */
@@ -322,9 +431,9 @@ static void MX_TIM3_Init(void)
 
   /* USER CODE END TIM3_Init 1 */
   htim3.Instance = TIM3;
-  htim3.Init.Prescaler = 0;
+  htim3.Init.Prescaler = 7;          /* 8MHz / (7+1) = 1MHz，1 tick = 1us */
   htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim3.Init.Period = 399;
+  htim3.Init.Period = 19999;         /* 20000us = 20ms = 50Hz（舵机 PWM 周期） */
   htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_Base_Init(&htim3) != HAL_OK)
@@ -354,10 +463,87 @@ static void MX_TIM3_Init(void)
   {
     Error_Handler();
   }
+  if (HAL_TIM_PWM_ConfigChannel(&htim3, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
   /* USER CODE BEGIN TIM3_Init 2 */
 
   /* USER CODE END TIM3_Init 2 */
   HAL_TIM_MspPostInit(&htim3);
+
+}
+
+/**
+  * @brief TIM4 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM4_Init(void)
+{
+
+  /* USER CODE BEGIN TIM4_Init 0 */
+
+  /* USER CODE END TIM4_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_SlaveConfigTypeDef sSlaveConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+  TIM_IC_InitTypeDef sConfigIC = {0};
+
+  /* USER CODE BEGIN TIM4_Init 1 */
+
+  /* USER CODE END TIM4_Init 1 */
+  htim4.Instance = TIM4;
+  htim4.Init.Prescaler = 7;
+  htim4.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim4.Init.Period = 65535;
+  htim4.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim4) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim4, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_IC_Init(&htim4) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sSlaveConfig.SlaveMode = TIM_SLAVEMODE_RESET;
+  sSlaveConfig.InputTrigger = TIM_TS_TI1FP1;
+  sSlaveConfig.TriggerPolarity = TIM_INPUTCHANNELPOLARITY_RISING;
+  sSlaveConfig.TriggerFilter = 0;
+  if (HAL_TIM_SlaveConfigSynchro(&htim4, &sSlaveConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim4, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigIC.ICPolarity = TIM_INPUTCHANNELPOLARITY_RISING;
+  sConfigIC.ICSelection = TIM_ICSELECTION_DIRECTTI;
+  sConfigIC.ICPrescaler = TIM_ICPSC_DIV1;
+  sConfigIC.ICFilter = 0;
+  if (HAL_TIM_IC_ConfigChannel(&htim4, &sConfigIC, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigIC.ICPolarity = TIM_INPUTCHANNELPOLARITY_FALLING;
+  sConfigIC.ICSelection = TIM_ICSELECTION_INDIRECTTI;
+  if (HAL_TIM_IC_ConfigChannel(&htim4, &sConfigIC, TIM_CHANNEL_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM4_Init 2 */
+
+  /* USER CODE END TIM4_Init 2 */
 
 }
 
