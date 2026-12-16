@@ -1,4 +1,17 @@
-# 26_Robot Master_preview_storage_rebuild
+# Robomini2027_Team_Repository
+
+> 仓库原名 `26_Robot Master_preview_storage_rebuild`，2026-12 重命名并重构为「三组 + 团队」结构。
+
+
+> 📁 **仓库已重构为「三组 + 团队」结构，各组内部按 `docs` / `code` 分级。**
+> 从根目录开始：[提交说明](./提交说明.md) · [中期考核索引](./中期考核索引.md)
+>
+> | 目录 | 装什么 |
+> |---|---|
+> | [`RoboMini2027_团队/`](./RoboMini2027_团队/) | 全队共用资料：规则硬数据、方案流程、会议记录、Git 教程、原版赛事 PDF、采购报表 |
+> | [`机械组/`](./机械组/) | 机械结构建模与图纸（当前为空，等待上传） |
+> | [`电控组/`](./电控组/) | 电控硬件与嵌入式：源码在 `code/`，文档在 `docs/` |
+> | [`视觉组/`](./视觉组/) | 视觉算法：源码在 `code/`，技术文档在 `docs/` |
 
 > 机甲杯备赛 · 文件交互传递仓库说明
 > 本文件面向全体队员，**上传任何文件前请先读第 4 节**。
@@ -22,7 +35,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 仓库地址 | https://github.com/Avril000/26_RobotMaster_preview_storage_rebuild |
+| 仓库地址 | https://github.com/Avril000/Robomini2027_Team_Repository |
 | 仓库属性 | **Public（公开）** ⚠️ |
 | 维护者 | 仓库 Owner / 队伍负责人 |
 
@@ -68,9 +81,9 @@
 远端仓库是协作通道，不是唯一副本。请每位队员在本地保留一份可用的 clone，重要资料另做一份独立备份（网盘 / 移动硬盘 / 另一台机器）。
 
 ```powershell
-# 首次克隆age_rebuild.git
+# 首次克隆
 
-git clone https://github.com/Avril000/26_RobotMaster_preview_stor
+git clone https://github.com/Avril000/Robomini2027_Team_Repository.git
 # 日常同步（在仓库目录内）
 git pull
 ```
