@@ -1,0 +1,195 @@
+#include <iostream>
+#include <opencv2/opencv.hpp>
+using namespace std; 
+using namespace cv;
+//画轮廓
+void getcontours(Mat imgdil,Mat img)
+{
+    vector<vector<Point>> contours;
+    vector<Vec4i> hierarchy;
+    findContours(imgdil,contours,hierarchy,RETR_EXTERNAL,CHAIN_APPROX_SIMPLE);
+    //drawContours(img, contours, -1, Scalar(255, 0, 255), 2);
+
+    for(int i=0;i<contours.size();i++)
+    {
+		//计算面积
+        int area = contourArea(contours[i]);
+        cout << area << endl;
+        vector<vector<Point>>conPoly(contours.size());
+        vector<Rect> boundRect(contours.size());
+        string objecttype;
+        //判断点太小的不画
+        if(area>1000)
+        {
+            float peri = arcLength(contours[i],1);
+            approxPolyDP(contours[i], conPoly[i], 0.02 * peri, 1);
+			//点连线
+            drawContours(img, conPoly, i, Scalar(255, 0, 255), 2);
+            //输出点数，⚪不是无穷
+            cout << conPoly[i].size()<< endl;
+            //框选
+            boundRect[i]=boundingRect(conPoly[i]);
+			//rectangle(img, boundRect[i].tl(), boundRect[i].br(), Scalar(0, 255, 0), 5);
+            int objCor = (int)conPoly[i].size();
+            if (objCor == 3) {objecttype = "Triangle";}
+			else if (objCor == 4) 
+            { 
+                float aspRatio = (float)boundRect[i].width / (float)boundRect[i].height;
+                cout << aspRatio << endl;
+                if(aspRatio>0.95&&aspRatio<1.05)
+                    objecttype = "Square";
+                else
+                    objecttype = "Rect";
+            }
+            else { objecttype = "Circle"; }
+            
+            boundRect[i] = boundingRect(conPoly[i]);
+            rectangle(img, boundRect[i].tl(), boundRect[i].br(), Scalar(0, 255, 0), 5);
+            putText(img, objecttype, { boundRect[i].x,boundRect[i].y - 5 }, FONT_HERSHEY_DUPLEX, 1, Scalar());
+        }
+
+    }
+
+}
+int main()
+{
+    string path = "C:/Users/wzh/Desktop/things/333.png";
+    Mat img = imread(path);
+    /*打开图片
+    string path = "C:/Users/wzh/Desktop/things/111.png";
+    Mat img = imread(path);
+    imshow("test.png", img);
+    waitKey(0);*/
+
+    /*打开摄像头
+    VideoCapture cap(0);
+    Mat img;
+    while(1)
+    {
+        if (!cap.isOpened()) {
+            cout << "摄像头被别的软件占用啦！" << endl;
+            return -1;
+        }
+        cap.read(img);
+        imshow("video", img);
+    }
+
+    string path = "C:/Users/wzh/Desktop/things/111.png";
+    Mat img = imread(path);
+    Mat imggrey,imgBlur,imgCanny,imgdil;
+    //转灰
+    cvtColor(img,imggrey,COLOR_BGR2GRAY);
+    //高斯模糊：数越高越模糊
+    GaussianBlur(img, imgBlur, Size(3, 3), 3, 0);
+    //划线：在两数之间的像素点才会被划线
+    Canny(imgBlur, imgCanny, 50, 150);
+    //膨胀：让划线的线条更粗
+    Mat Kernel = getStructuringElement(MORPH_RECT, Size(3, 3));
+    dilate(imgCanny, imgdil, Kernel);
+    //腐蚀：让划线的线条更细
+    Mat imgerode;
+    erode(imgdil, imgerode, Kernel);
+    imshow("1", imggrey);
+    imshow("2", imgBlur);
+    imshow("3", imgCanny);
+    imshow("4", imgdil);
+    imshow("5", imgerode);*/
+    //看大小
+    //cout << img.size() << endl;
+    //调大小
+    /*
+    Mat imgresize;
+    resize(img,imgresize, Size(240, 240));
+    resize(img, imgresize, Size(), 0.5, 0.5);
+    imshow("imgresize", imgresize);
+    */
+    //裁剪
+    /*
+    Mat imgcrop;
+    Rect roi(300, 300, 600, 600);
+    imgcrop = img(roi);
+    imshow("imgcrop", imgcrop);
+    */
+    /*
+    //创建一张空白图片,blue,green,red
+    Mat img(512, 512, CV_8UC3, Scalar(255, 255, 255));
+    //⚪：圆心，Radius，颜色，线条粗细（-1，填满）
+    circle(img, Point(256, 256), 155, Scalar(0, 69, 255),-1);
+    //矩形：左上角，右下角，颜色，线条粗细（-1，填满）
+    rectangle(img, Point(130, 226), Point(382, 286), Scalar(255, 255, 255), -1);
+    //划线：起点，终点，颜色，线条粗细
+    line(img, Point(130, 296), Point(382, 296), Scalar(255,255,222), 3);
+    //写字：文字，左下角，字体，大小，颜色，线条粗细
+    putText(img,"da  fei  yu",Point(137,262),FONT_HERSHEY_SIMPLEX,1,Scalar(100,69,255),3);
+    */
+
+    //透视变换：选取四个点，变换成矩形，后展示
+    /*string path = "C:/Users/wzh/Desktop/things/222.png";
+    Mat img = imread(path);
+    Mat matrix, imgwarp;
+    float w = 250, h = 250;
+    Point2f src[4] = { {590,155},{750,500},{860,200},{450,440} };
+    Point2f dst[4] = { {0.0f,0.0f},{w,h },{w,0.0f},{0.0f,h} };
+
+    matrix = getPerspectiveTransform(src, dst);
+    warpPerspective(img, imgwarp, matrix, Size(w, h));
+    //画点
+    for (int i = 0;i < 4;i++)
+    {
+        circle(img, src[i], 10, Scalar(0, 0, 255), -1);
+    }
+    imshow("img", imgwarp);*/
+    //识别颜色：先转HSV，再划线,H色调，S饱和度，V明度
+    /*
+    Mat imgHSV,mask;
+    int hmin = 0, smin = 43, vmin = 46;
+    int hmax = 255, smax = 255, vmax = 255;
+    Scalar lower(hmin, smin, vmin);
+    Scalar upper(hmax, smax, vmax);
+    cvtColor(img, imgHSV, COLOR_BGR2HSV);
+    inRange(imgHSV, lower, upper, mask);
+    imshow("img", mask);
+    */
+
+    //托盘找颜色
+    /*
+    Mat imgHSV, mask;
+    int hmin = 0, smin = 43, vmin = 46;
+    int hmax = 255, smax = 255, vmax = 255;
+    cvtColor(img,imgHSV, COLOR_BGR2HSV);
+    namedWindow("trackbars",WINDOW_NORMAL);
+    createTrackbar("hmin", "trackbars", &hmin, 179);
+    createTrackbar("hmax", "trackbars", &hmax, 179);
+    createTrackbar("smin", "trackbars", &smin, 255);
+    createTrackbar("smax", "trackbars", &smax, 255);
+    createTrackbar("vmin", "trackbars", &vmin, 255);
+    createTrackbar("vmax", "trackbars", &vmax, 255);
+    while(1)
+    {
+        Scalar lower(hmin, smin, vmin);
+        Scalar upper(hmax, smax, vmax);
+        inRange(imgHSV, lower, upper, mask);
+        imshow("mask", mask);
+        waitKey(1);
+    }
+    */
+    //找轮廓：先转灰，再高斯模糊，再划线，再膨胀
+    Mat imggrey, imgBlur, imgCanny, imgdil;
+    //转灰
+    cvtColor(img, imggrey, COLOR_BGR2GRAY);
+    //高斯模糊：数越高越模糊
+    GaussianBlur(imggrey, imgBlur, Size(3, 3), 3, 0);
+    //划线：在两数之间的像素点才会被划线
+    Canny(imgBlur, imgCanny, 25, 75);
+    //膨胀：让划线的线条更粗
+    Mat Kernel = getStructuringElement(MORPH_RECT, Size(3, 3));
+    dilate(imgCanny, imgdil, Kernel);
+    /*imshow("imggrey", imggrey);
+    imshow("imgBlur", imgBlur);
+    imshow("imgCanny", imgCanny);
+    imshow("imgdil", imgdil);*/
+    getcontours(imgdil, img);
+    imshow("img", img);
+    waitKey(0);
+    return 0;
+}

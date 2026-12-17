@@ -1,0 +1,25 @@
+#include <iostream>
+#include <opencv2/opencv.hpp>
+using namespace std;
+using namespace cv;
+
+int main()
+{
+    string path = 路径
+    Mat img = imread(path);
+    if (img.empty()) { cout << "图片读取失败" << endl; return -1; }
+
+    CascadeClassifier faceCascade;
+    faceCascade.load("路径);
+    if (faceCascade.empty()) { cout << "级联文件加载失败" << endl; return -1; }
+
+    vector<Rect> faces;
+    //缩小10%，10个框一起才识别
+    faceCascade.detectMultiScale(img, faces, 1.1, 10);
+    for (int i = 0; i < faces.size(); i++)
+        rectangle(img, faces[i].tl(), faces[i].br(), Scalar(255, 0, 255), 3);
+
+    imshow("img", img);
+    waitKey(0);
+    return 0;
+}
